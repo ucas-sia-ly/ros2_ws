@@ -14,6 +14,11 @@ from nav_msgs.msg import OccupancyGrid
 from geometry_msgs.msg import TransformStamped,PoseStamped
 from std_msgs.msg import Bool,String
 from tf2_ros import TransformBroadcaster
+from ament_index_python.packages import get_package_prefix
+
+# Resolve dependencies before creating threads or ROS action servers.
+binary=os.environ.get('EXPLORE_TEST_BINARY') or str(Path(get_package_prefix('explore_lite'))/'lib/explore_lite/explore')
+if not Path(binary).is_file():raise RuntimeError('Build explore_lite before running exploration retry checks')
 
 rclpy.init();node=Node('exploration_retry_regression');group=ReentrantCallbackGroup()
 plan_times=[];plans=[];goals=[];cancelled=[];statuses=[]
@@ -56,9 +61,8 @@ def publish_map():
     t=TransformStamped();t.header.frame_id='map';t.child_frame_id='base_footprint';t.header.stamp=stamp;t.transform.rotation.z=math.sin(.7/2);t.transform.rotation.w=math.cos(.7/2);tf.sendTransform(t)
 
 node.create_timer(.1,publish_map);executor=MultiThreadedExecutor(num_threads=5);executor.add_node(node);worker=threading.Thread(target=executor.spin,daemon=True);worker.start()
-out=Path(os.environ.get('EXPLORATION_TEST_OUTPUT','/tmp/exploration_retry_regression'));out.mkdir(parents=True,exist_ok=True)
+out=Path(os.environ.get('EXPLORATION_TEST_OUTPUT',str(Path(os.environ.get('CAR_ROOT','/tmp'))/'evidence/exploration_retries')));out.mkdir(parents=True,exist_ok=True)
 log=(out/'explorer.log').open('w')
-binary=os.environ['EXPLORE_TEST_BINARY']
 process=subprocess.Popen([binary,'--ros-args','-p','costmap_topic:=/map','-p','goal_costmap_topic:=/map','-p','goal_robot_base_frame:=base_footprint','-p','robot_base_frame:=base_footprint','-p','autostart:=false','-p','planner_frequency:=2.0','-p','min_frontier_size:=0.3'],stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
 report={'physical_hardware':False,'velocity_publishers_created':False,'domain':97}
 

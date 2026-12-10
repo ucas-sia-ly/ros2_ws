@@ -1,5 +1,8 @@
 """Launch AMCL, Nav2 and optional goal/RViz tools under one map owner."""
 
+import math
+import yaml
+
 from car_control.collision import load_collision_settings, footprint_polygon
 from car_control.common import NAV2_SERVERS, acquire_process_lock
 from car_control.motion import load_settings, nav2_overrides
@@ -40,6 +43,15 @@ def goal_listener(context):
 
 def nav2_parameters(root, exploration=False):
     collision = load_collision_settings(root)
+    config = yaml.safe_load((root / "config/nav2.yaml").read_text())
+    yaw_tolerance = config["controller_server"]["ros__parameters"]["goal_checker"]["yaw_goal_tolerance"]
+    if (
+        isinstance(yaw_tolerance, bool)
+        or not isinstance(yaw_tolerance, (int, float))
+        or not math.isfinite(yaw_tolerance)
+        or not 0 < yaw_tolerance <= math.pi
+    ):
+        raise ValueError("yaw_goal_tolerance must be finite and in (0, pi]")
     return RewrittenYaml(
         source_file=str(root / "config/nav2.yaml"),
         root_key="",
@@ -49,6 +61,9 @@ def nav2_parameters(root, exploration=False):
             "default_bt_xml_filename": str(root / "config/navigate.xml"),
             "footprint": str(footprint_polygon(collision)),
             "footprint_padding": str(collision["stop_margin"]),
+            # Finish inside the public final-pose bound: the controller and
+            # post-action verifier can observe slightly different TF samples.
+            "yaw_goal_tolerance": str(0.9 * yaw_tolerance),
             **(
                 {
                     "map_subscribe_transient_local": "false",

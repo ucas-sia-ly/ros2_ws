@@ -24,6 +24,7 @@ from collections import deque
 
 
 # 反馈筛查策略：最近 10 帧中 3 帧异常才关闭运动权限；单帧只暂缓输出。
+FEEDBACK_TIMEOUT = 0.2
 FEEDBACK_RECOVERY_FRAMES = 5
 FEEDBACK_BAD_WINDOW = 10
 FEEDBACK_BAD_LIMIT = 3
@@ -242,12 +243,18 @@ class BaseDriver(Node):
         )
         self.integration_gap = False
         self.v = tuple(decoded["decoded_velocity"])
+        # Integrate a constant body velocity over the measured heading change.
+        # Wrap before taking the midpoint so +179 -> -179 means a 2-degree turn.
+        delta = math.atan2(math.sin(heading - self.yaw), math.cos(heading - self.yaw))
+        half_turn = delta / 2.0
+        scale = math.sin(half_turn) / half_turn if abs(half_turn) > 1e-9 else 1.0
+        midpoint = self.yaw + half_turn
         self.x += (
-            self.v[0] * math.cos(heading) - self.v[1] * math.sin(heading)
-        ) * elapsed
+            self.v[0] * math.cos(midpoint) - self.v[1] * math.sin(midpoint)
+        ) * elapsed * scale
         self.y += (
-            self.v[0] * math.sin(heading) + self.v[1] * math.cos(heading)
-        ) * elapsed
+            self.v[0] * math.sin(midpoint) + self.v[1] * math.cos(midpoint)
+        ) * elapsed * scale
         self.yaw = heading
         self.rx = now
         self.publish_odom()
@@ -370,6 +377,8 @@ class BaseDriver(Node):
         """串口轮询、状态请求及固定周期指令发送；失效时输出零速。"""
         now = time.monotonic()
         try:
+            # A newly arrived batch must not hide an already missed deadline.
+            self.check_feedback_timeout(now)
             data = self.ser.read(self.ser.in_waiting)
             self.audit_bytes("rx", data)
             for f in self.parser.feed(data):
@@ -391,6 +400,16 @@ class BaseDriver(Node):
                 "Chassis serial failed; restart hardware explicitly: " + str(e)
             )
 
+    def check_feedback_timeout(self, now):
+        """Latch a feedback gap while enabled; recovery never re-enables motion."""
+        if (
+            self.rx
+            and now - self.rx >= FEEDBACK_TIMEOUT
+            and not self.feedback_fault
+            and self.parameter_value("motion_enabled")
+        ):
+            self.fail_feedback("velocity feedback timeout", b"")
+
     def output_command(self, now):
         """No output during quarantine/fault, or with stale data/commands."""
         valid = (
@@ -398,7 +417,7 @@ class BaseDriver(Node):
             and not self.feedback_pending
             and self.parameter_value("motion_enabled")
             and now - self.cmd_time < self.parameter_value("cmd_timeout")
-            and now - self.rx < 0.2
+            and now - self.rx < FEEDBACK_TIMEOUT
         )
         return self.command if valid else (0.0, 0.0, 0.0)
 

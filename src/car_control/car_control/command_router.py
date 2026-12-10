@@ -26,6 +26,8 @@ from .motion import (
     load_settings,
 )
 
+MIN_SCAN_POINTS = 100
+
 INPUT_TOPICS = {
     "manual": "/car/manual_cmd",
     "nav": "/car/planner_cmd",
@@ -65,9 +67,6 @@ class CommandRouter(Node):
             ("base", "/car/base_status", String),
             ("amcl", "/amcl_pose", PoseWithCovarianceStamped),
             ("mapping", "/car/mapping_status", String),
-            ("manual", "/car/manual_cmd", Twist),
-            ("nav", "/car/planner_cmd", Twist),
-            ("serial", "/car/serial_cmd", Twist),
         ]:
             self.create_subscription(
                 message_type,
@@ -75,7 +74,9 @@ class CommandRouter(Node):
                 partial(self.receive, key),
                 SENSOR if key in ("scan", "odom") else 10,
             )
-        self.create_subscription(String, "/car/lease", self.keepalive, 10)
+        for mode, topic in INPUT_TOPICS.items():
+            self.create_subscription(Twist, topic, partial(self.receive, mode), 1)
+        self.create_subscription(String, "/car/lease", self.keepalive, 1)
         for mode in INPUT_TOPICS:
             self.create_service(
                 Trigger, "/car/arm_" + mode, partial(self.arm, mode=mode)
@@ -85,13 +86,26 @@ class CommandRouter(Node):
         self.create_timer(0.25, self.status)
 
     def validate_parameters(self, parameters):
+        # Validate the whole request before changing cached localization state.
         for parameter in parameters:
-            if parameter.name == "localization_source":
+            if parameter.name == "collision_enabled":
+                if not isinstance(parameter.value, bool):
+                    return SetParametersResult(successful=False, reason="collision_enabled requires bool")
+                if self.mode != "disarmed":
+                    return SetParametersResult(successful=False, reason="disarm before changing collision_enabled")
+            elif parameter.name == "localization_source":
                 if parameter.value not in ("amcl", "cartographer"):
                     return SetParametersResult(successful=False, reason="unknown localization source")
                 if self.mode != "disarmed":
                     return SetParametersResult(successful=False, reason="disarm before changing localization source")
+        for parameter in parameters:
+            if parameter.name == "localization_source":
                 self.last_map = None
+            elif parameter.name == "collision_enabled":
+                self.get_logger().warn(
+                    "Safety parameter requested while disarmed: collision_enabled=%s"
+                    % parameter.value
+                )
         return SetParametersResult(successful=True)
 
     def receive(self, key, msg):
@@ -151,6 +165,12 @@ class CommandRouter(Node):
         scan = self.state["scan"][0]
         if not scan.header.frame_id:
             raise RuntimeError("scan frame is empty")
+        valid_points = sum(
+            math.isfinite(distance) and scan.range_min < distance < scan.range_max
+            for distance in scan.ranges
+        )
+        if valid_points < MIN_SCAN_POINTS:
+            raise RuntimeError("insufficient scan points")
         try:
             mount = self.buf.lookup_transform(
                 "base_footprint", scan.header.frame_id, Time.from_msg(scan.header.stamp)
@@ -193,12 +213,6 @@ class CommandRouter(Node):
 
     def check_navigation_localization(self, scan, rosnow):
         """导航需足够激光回波、显式选择的定位来源和连续 map 位姿。"""
-        valid_points = sum(
-            math.isfinite(distance) and scan.range_min < distance < scan.range_max
-            for distance in scan.ranges
-        )
-        if valid_points < 100:
-            raise RuntimeError("insufficient scan points")
         transform = self.buf.lookup_transform("map", "base_footprint", Time())
         if not -0.3 < rosnow - seconds(transform.header.stamp) < 0.7:
             raise RuntimeError("stale map transform")

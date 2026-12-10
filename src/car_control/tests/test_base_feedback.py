@@ -1,6 +1,7 @@
 """Driver feedback handling only: no serial ports, no ROS graph or actuation."""
 
 import struct
+import math
 import json
 import unittest
 from types import SimpleNamespace
@@ -8,7 +9,7 @@ from std_msgs.msg import String
 from car_control.base_driver import BaseDriver, FEEDBACK_RECOVERY_FRAMES
 from car_control.command_router import CommandRouter
 from car_control.navigator import Navigator
-from car_control.protocol import crc, velocity
+from car_control.protocol import Parser, crc, velocity
 from car_control.motion import load_settings
 from collections import deque
 from pathlib import Path
@@ -80,6 +81,7 @@ class Fake:
         pass
 
     reject_feedback = BaseDriver.reject_feedback
+    check_feedback_timeout = BaseDriver.check_feedback_timeout
     output_command = BaseDriver.output_command
     fail_feedback = BaseDriver.fail_feedback
     frame = BaseDriver.frame
@@ -104,6 +106,75 @@ BAD_FRAMES = [
 
 
 class FeedbackTests(unittest.TestCase):
+    def test_curved_body_translation_matches_analytic_arc(self):
+        f = Fake()
+        start, end, dt = 0.60, 0.63, 0.1
+        f.yaw = start
+        vx, vy = 0.1, 0.04
+        f.integrate_feedback(dict(yaw_radians=end, decoded_velocity=[vx, vy, 0.3]), 10.1)
+        rate = (end - start) / dt
+        expected_x = (vx * (math.sin(end) - math.sin(start)) +
+                      vy * (math.cos(end) - math.cos(start))) / rate
+        expected_y = (vx * (math.cos(start) - math.cos(end)) +
+                      vy * (math.sin(end) - math.sin(start))) / rate
+        self.assertAlmostEqual(f.x, expected_x, places=10)
+        self.assertAlmostEqual(f.y, expected_y, places=10)
+        self.assertEqual(f.yaw, end)
+
+    def test_heading_wrap_uses_short_arc_for_omni_translation(self):
+        f = Fake()
+        f.yaw = math.radians(179)
+        end = math.radians(-179)
+        f.integrate_feedback(dict(yaw_radians=end, decoded_velocity=[0.1, 0.04, 0.3]), 10.1)
+        arc_scale = math.sin(math.radians(1)) / math.radians(1)
+        self.assertAlmostEqual(f.x, -0.1 * 0.1 * arc_scale, places=10)
+        self.assertAlmostEqual(f.y, -0.04 * 0.1 * arc_scale, places=10)
+
+    def test_first_equal_time_and_gap_samples_do_not_invent_displacement(self):
+        f = Fake()
+        f.x, f.y, f.rx = 1.0, 2.0, 0.0
+        decoded = dict(yaw_radians=0.3, decoded_velocity=[0.1, 0.04, 0.3])
+        f.integrate_feedback(decoded, 10.0)
+        f.integrate_feedback(decoded, 10.0)
+        f.integration_gap = True
+        f.integrate_feedback(decoded, 10.02)
+        self.assertEqual((f.x, f.y), (1.0, 2.0))
+
+    def test_feedback_timeout_does_not_latch_during_startup_or_disabled_output(self):
+        f = Fake()
+        f.rx = 0.0
+        f.check_feedback_timeout(10.3)
+        self.assertIsNone(f.feedback_fault)
+        f.rx = 10.0
+        f.motion_enabled = False
+        f.check_feedback_timeout(10.3)
+        self.assertIsNone(f.feedback_fault)
+        f.motion_enabled = True
+        f.check_feedback_timeout(10.19)
+        self.assertIsNone(f.feedback_fault)
+        f.check_feedback_timeout(10.21)
+        self.assertIsNotNone(f.feedback_fault)
+        self.assertFalse(f.motion_enabled)
+        self.assertEqual(f.writes[-1], velocity(0, 0, 0))
+
+    def test_buffered_recovery_cannot_hide_timeout_or_resume_motion(self):
+        f = Fake()
+        data = frame(0, 0, 0, 0) * FEEDBACK_RECOVERY_FRAMES
+        f.ser = SimpleNamespace(in_waiting=len(data), read=lambda _: data)
+        f.parser = Parser()
+        f.audit_bytes = lambda *a: None
+        f.last_poll = f.last_battery = 10.25
+        f.last_tx = 10.0
+        with patch("car_control.base_driver.time.monotonic", return_value=10.25):
+            BaseDriver.tick(f)
+        self.assertTrue(any(row[0] == "fault_confirmed" for row in f.events))
+        self.assertTrue(any(row[0] == "recovered" for row in f.events))
+        self.assertIsNone(f.feedback_fault)
+        self.assertFalse(f.motion_enabled)
+        self.assertEqual(f.output_command(10.26), (0.0, 0.0, 0.0))
+        self.assertEqual((f.x, f.y), (0.0, 0.0))
+        self.assertEqual(f.writes[-1], velocity(0, 0, 0))
+
     def test_latest_isolated_packets_pause_without_revoking_permission(self):
         for bad in BAD_FRAMES:
             self.assertEqual(crc(bad[:-1]), bad[-1])

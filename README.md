@@ -1,9 +1,9 @@
 # ROS 2 小车
 
-统一入口：`bash /home/epic/ros2_ws/car`。详细操作见 [代码阅读与实践指南](src/car_control/docs/代码阅读与实践指南.md)。
+统一入口：`bash ./car`。详细操作见 [代码阅读与实践指南](src/car_control/docs/代码阅读与实践指南.md)。
 
 ```bash
-cd /home/epic/ros2_ws
+cd /path/to/ros2_ws
 bash ./car build
 bash ./car limits
 ```
@@ -12,7 +12,7 @@ bash ./car limits
 |---|---|
 | src/car_control | 小车主程序、配置、地图、必要测试和阅读指南 |
 | src/rplidar_ros | 当前雷达驱动、唯一启动文件及参数 |
-| tools/car_console | 网页控制台 |
+| tools/car_console | 电脑端SSH远程工作台源码（Windows便携版/Linux电脑） |
 | tools/headless | 无显示器维护和恢复工具 |
 | runtime/car | 当前运行日志与最近一次验证结果 |
 | recordings | 保留的原始 ROS 录包与串口记录，非源码 |
@@ -26,3 +26,11 @@ bash ./car limits
 
 本次新增：主控串口输入、各模式共用的全向雷达避障、Cartographer 与纯激光建图、SLAM 状态保存续建。完整操作以 [主包指南](src/car_control/docs/代码阅读与实践指南.md) 为准。
 # ros2_ws
+
+## 工作台与验证
+
+实际使用的工作台统一维护在tools/car_console，取代旧的小车端8000端口入口；服务运行在操作电脑，小车通过SSH提供ROS数据。源码仓库、实车和本机副本保持同步，便携包按同一源码更新。
+
+`bash src/car_control/scripts/test_offline.sh --list --all`列出全部测试；`--pure`可在没有ROS的电脑执行纯Python检查；`car test --all`在Foxy环境依次执行全部注册单元和隔离集成测试。测试不访问真实串口，不回放实车运动指令。
+
+当前尺寸/余量以src/car_control/config/collision.yaml为准，外参标定状态以sensors.yaml为准；不会根据文档示例把未测量参数当作实测值。

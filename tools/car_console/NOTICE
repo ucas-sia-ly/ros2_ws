@@ -1,0 +1,20 @@
+Small-car Cartographer Desktop Console
+
+This project reuses MIT-licensed code from:
+https://github.com/Leonhart999/slam-autonav-console
+Upstream commit: d85ed2a7806f11b23c3c36bbc7bbc31c8593d409
+Copyright (c) 2026 Leonhart999
+License: third_party/slam-autonav-console.LICENSE
+
+Reused/adapted files:
+- web/src/components/TeleopPad.vue (upstream virtual joystick)
+- web/src/components/RadarMark.vue (upstream radar brand mark)
+- web/src/lib/geometry.ts (upstream navigation/gridGeometry.ts)
+
+Robot-side helpers adapt the existing car_control/car_console implementation
+in the user's own /home/epic/ros2_ws; this desktop project does not replace
+that workspace or change its SLAM / navigation algorithms.
+
+Other dependencies retain their respective package licenses. Frontend
+production build includes Vue and lucide-vue-next; Python dependency licenses
+are distributed with the installed packages in .venv.

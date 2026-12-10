@@ -7,6 +7,7 @@ import os
 os.environ["ROS_DOMAIN_ID"] = "88"
 os.environ["ROS_LOCALHOST_ONLY"] = "1"
 import json, math, signal, shutil, subprocess, tempfile, threading, time
+import yaml
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -248,7 +249,9 @@ if not tight_turn_stress:
         )
         > required_clearance
     ), "Full-turn fixture has insufficient error clearance"
+yaw_tolerance = yaml.safe_load((root / "config/nav2.yaml").read_text())["controller_server"]["ros__parameters"]["goal_checker"]["yaw_goal_tolerance"]
 report = {
+    "yaw_tolerance": yaw_tolerance,
     "domain": 88,
     "physical_hardware": False,
     "results": [],
@@ -367,8 +370,13 @@ try:
         result["virtual_yaw_error"] = abs(
             math.atan2(math.sin(b.w - goal[2]), math.cos(b.w - goal[2]))
         )
-        if result["virtual_yaw_error"] > 0.20:
-            raise RuntimeError("Virtual ground-truth yaw error >0.20rad")
+        # Match the configured goal checker; allow the same small localization
+        # error allowance as the dedicated virtual heading regression.
+        if result["virtual_yaw_error"] > yaw_tolerance + 0.05:
+            raise RuntimeError(
+                "Virtual ground-truth yaw error %.4frad exceeds configured %.4frad +0.05rad"
+                % (result["virtual_yaw_error"], yaw_tolerance)
+            )
         if result["virtual_position_error"] > 0.08:
             raise RuntimeError("Virtual ground-truth error >8cm")
         time.sleep(0.5)

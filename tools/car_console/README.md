@@ -1,38 +1,114 @@
-# 小车网页控制台
+# 小车远程工作台
 
-当前唯一小车实现为 `/home/epic/ros2_ws/src/car_control`，命令为工作空间根目录的 `car`，专用 ROS 话题前缀 `/car/`。
+在当前电脑运行的 Vue + Python 工作台，通过一条 SSH 连接访问小车的 ROS 2 Foxy。浏览器和 HTTP 服务都在电脑上，小车只临时运行 ROS 适配器，不安装网页服务。
 
-控制台目录为 `/home/epic/ros2_ws/tools/car_console`，Python 模块为 `car_console`；它调用同一个底盘驱动、指令路由和导航客户端，没有自己的底盘或导航替代实现。
+适配当前的小车：Bingda 全向底盘、二维 RPLIDAR、Cartographer、Nav2，以及已有的 `car_control 0.3.2` 控制门。雷达高度读取小车配置中的约 0.25 m；当前朝向按重装后反向反馈从180°改为0°，已由用户用车头前方障碍物确认方向一致；之前180°往返标定属于旧安装，水平偏移和水平度仍需实测。
 
 ## 启动
 
-```bash
-cd /home/epic/ros2_ws
-bash tools/car_console/start-console
-```
-
-默认只监听小车本机 `http://127.0.0.1:8000`。远程使用 SSH 端口转发访问；可在本机执行 `ssh -N -L 18080:127.0.0.1:8000 car-190754118`，再访问 http://127.0.0.1:18080。后台管理使用 `python3 tools/car_console/console-session start|stop|status`。
-
-控制台支持读取扫描、地图、里程计、定位、路径及运行记录；建图/导航会话通过主包 scripts/session.py 管理。浏览器计划按钮只规划，执行按钮使用主包 navigator。手动控制由操作者观察现场，Nav2 负责地图导航避障。浏览器失联会停止发送续租并请求关闭输出。
-
-底层模块、传感器检查和实车操作顺序见 [主包阅读指南](../../src/car_control/docs/代码阅读与实践指南.md)。
-
-## 独立验证
+双击应用菜单或桌面的 **小车远程工作台**。也可以在本目录运行：
 
 ```bash
-cd /home/epic/ros2_ws/tools/car_console
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. /usr/bin/python3 -m unittest discover -s tests -p 'test_*.py'
-bash start-console --demo
+./start-console
 ```
 
-`--demo` 使用测试数据，不连接实车。真实 ROS 适配器的隔离测试：
+浏览器打开 <http://127.0.0.1:8766>。服务只监听本机，关闭浏览器后后台服务继续提供观察功能；该窗口拥有的运动权限会被释放。停止后台服务：
 
 ```bash
-cd /home/epic/ros2_ws
-bash ./car exec env ROS_DOMAIN_ID=88 ROS_LOCALHOST_ONLY=1 \
-  python3 /home/epic/ros2_ws/tools/car_console/tests/ros2_integration.py
+./start-console --stop
+./start-console --status
 ```
 
-最后一条使用虚拟底盘/雷达和真实 Foxy Nav2，不访问串口；结果写到 runtime/car/tests/console，只保留本轮结果。
+演示入口是 <http://127.0.0.1:8766/?demo=1>，有明确标记。演示操作使用独立的虚拟适配器，不向实车发送控制指令；本机服务仍可维持实车的只读 SSH 连接。
 
-控制台运行日志及状态统一写入工作空间 runtime/car/console；硬件、建图和导航会话日志写入 runtime/car/logs。源码目录不存放运行输出。
+仓库包含已构建的 `web/dist`，日常启动不需要 Node、ROS 或重新编译。Linux 首次使用先运行 `./install.sh` 创建独立 `.venv`，并准备好可免交互登录的 SSH 配置；Windows 使用带运行环境的便携包。
+
+## Windows 便携版
+
+当前 Windows 电脑已部署到 `C:\Users\Administrator\Desktop\CarConsole`，双击桌面“小车远程工作台”或目录内的 `start.vbs` 即可打开。内置独立 Python 和已构建的前端，不需要安装 Python、Node 或 ROS；SSH 使用 Windows 自带的 OpenSSH 客户端。
+
+`stop.cmd` 停止后台。后续双击 `update.cmd`，输入新版 Windows 便携 ZIP 的完整路径，即可停止服务、备份旧程序并更新。连接配置、SSH 身份和本机记录保存在 `data/`，更新时保留；旧程序保存在 `backups/`。通用发布 ZIP 不包含私钥。整个已配置目录可在停止服务后移动，移动后从新目录启动并重建桌面快捷方式。
+
+Windows 优先读取目录内 `data/ssh/config`，没有时沿用用户的 `~/.ssh/config`。当前部署使用专用 SSH 身份连接小车，不改动全局 SSH 配置。两台工作台可以同时观察，运动控制仍按原有租约由一个浏览器持有。
+
+Windows 与小车须连接同一个路由器或手机热点。已部署的 SSH 配置通过 `console.ssh_proxy` 在当前局域网寻找小车，并核对预存的 Ed25519 主机指纹，因此切换路由器或手机热点后不依赖固定 IP。SSH 数据直接从 Windows 发往小车，不经过 Linux 中转。小车自动连接优先级为 PCY/PCY-5G：100，vivo Y36m：50，iPhone：25；优先网络不可用时依次选择备用网络。优先级不强制切断当前连接；使用手机热点时，操作电脑与小车须在同一热点。
+
+## 使用流程
+
+- **连接**：默认使用本机 `~/.ssh/config` 中的 `car-190754118`，小车工作空间为 `/home/epic/ros2_ws`。在设置页可以修改。连接自动检查已有 SSH 主机指纹，不保存密码。
+- **观察**：显示真实地图、激光点、车体轮廓、轨迹、规划路径、局部/全局代价地图，以及扫描/里程计频率、电池电压、TF、节点、Nav2 生命周期和日志。尚无数据时显示缺失状态，不生成实车位置或电量百分比。
+- **轨迹**：建图显示 Cartographer 优化后的完整分段轨迹，回环后替换旧轨迹；非建图历史在 odom 中保存并随当前坐标变换显示，标为“里程计轨迹”。
+- **建图**：选择轮式里程计辅助或纯激光模式，点击“开始 Cartographer 建图”。硬件会话由现有 `scripts/session.py` 管理，启动时始终关闭运动。保存会同时生成 YAML/PGM 和 `.pbstream`；有续建状态的地图可作为下一次建图起点。同名文件不覆盖。
+- **遥控**：在现场确认可操作后，点击“启用运动”。按住摇杆或 W/A/S/D 移动，Q/E 旋转；松开停止，空格或右上角“停车”禁止底盘运动并解除控制门。默认速度为小车遥控配置的 40%。
+- **导航**：先结束建图，从地图管理中选择地图并启动定位。点击实际位置并拖拽指定朝向，设置初始位姿。目标可先“仅规划”，再显式启用运动并执行。航点支持最多 24 个，按顺序执行，遇到失败停止；导航结束后必须重新启用运动。
+- **录制**：从“数据与任务”开始/结束 ROS bag 录制，查看已有包的话题、消息数和时长。录包留在小车；地图原文件可直接下载到当前电脑，存在的 `.pbstream` 会一起打包。
+
+## 控制与断线行为
+
+网页指令经本机服务白名单、SSH RPC、浏览器控制租约，再进入小车已有控制门。手动控制仅发布 `/car/manual_cmd`，导航复用原有 Navigator 和 `/car/planner_cmd`；不创建 `/cmd_vel` 或 `/car/base_cmd` 发布者。观察连接不会创建手动速度发布者，也不会主动停车打断其他终端。
+
+同一时刻仅允许一个浏览器会话持有运动权限。浏览器心跳超过 2 秒未续期会禁止运动，手动命令超过 0.3 秒停止续租；小车原有控制门继续执行限速、避障及串口失联保护。SSH 断开后权限不会自动恢复。右上角停车通过软件链路发送，现场仍需保留硬件断电手段。
+
+## 项目结构
+
+```text
+console/              本机 FastAPI、SSH 传输、启动器
+robot/agent.py        通过 SSH 临时解压并运行的 JSON RPC 入口
+robot/car_console/    ROS 桥接、任务与租约、地图编码、隔离演示
+web/src/              Vue 界面、地图画布、遥控交互
+web/dist/             可直接运行的前端产物
+third_party/          参考项目的 MIT 授权
+screenshots/          实车地图与演示界面截图
+```
+
+`data/` 保存本机连接设置、服务日志、进程号及演示记录，不进入源码包。真实任务记录留在小车的 `runtime/car/desktop-console`，原硬件/建图/导航会话日志仍在 `runtime/car/logs`。
+
+## 开发与验证
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest -q tests
+.venv/bin/ruff check --select F console robot tests
+.venv/bin/python tests/browser_check.py  # 本机服务启动后；实车只读，操作在演示模式中验证
+cd web
+npm ci
+npm run dev       # 先启动本机后端；开发地址 5173，正式运行用 8766
+npm run build
+npm test          # 轨迹替换、回环坐标与无数据边界
+npm run format
+```
+
+Python 运行环境为本机 Python 3.13；发送给小车的适配器兼容 Foxy 的 Python 3.8。前端使用 Node 22 构建，运行时不需要 Node。生产服务固定使用 8766，并校验 Host、Origin 和 WebSocket 会话令牌。
+
+2026-12-09 已完成：SSH 只读实连、真实地图列表/图片/下载和录包读取；控制租约、迟到启用与停车的并发、地图路径约束、演示隔离等 36 项 Python 自动测试及 4 项前端轨迹测试；浏览器检查各页面、地图交互、隔离演示的规划/航点/遥控及明暗主题。随后已由用户手动完成实车往返采样，修正雷达朝向为 180°并启动新图复测，排除了错误朝向造成的平移方向冲突；没有自动驱动小车。导航执行、距离尺度和完整安装外参仍需后续现场标定。
+
+## 来源
+
+参考 [Leonhart999/slam-autonav-console](https://github.com/Leonhart999/slam-autonav-console)，复用并适配其虚拟摇杆、雷达标识和栅格几何算法。上游面向仿真和不同的 ROS/传感器组合；本项目的通信、实际参数、任务管理与二维可视化按当前小车实现。详见 `NOTICE` 与 `third_party/slam-autonav-console.LICENSE`。
+
+导航状态查询带2秒超时及重试，防止启动期间丢失应答导致按钮一直禁用。执行按钮下方会显示具体阻断原因；更新界面或重连后需要由用户重新启用运动。
+
+导航失败会显示剩余距离、朝向差和原始Nav2错误。当前板端为4WD_OMNI全向模式；接近过程使用GoalAlign、终点使用RotateToGoal，到达容差为位置4厘米、朝向15°（用户确认）。Foxy的Oscillation会将浮点零速误判为反向并锁定旋转，已移除该评分；进展检查继续启用。额外底盘避障可在停车后临时通过collision_enabled参数暂停，页面有状态标识，硬件重启恢复开启；Nav2自身障碍检测保持启用。
+
+公开朝向验收仍为15°，Nav2内部按同一配置的90%调整至13.5°，为最终TF核对留余量，减少刚好卡在容差边界的误判。
+
+2026-12-09 车尾接触高平面实测雷达到后平面约27cm，保留28cm车尾外廓；额外足迹余量改为2cm，全局/局部膨胀半径40cm、代价衰减系数8。车头、车宽和雷达水平偏移仍待实测。
+
+后续车头接触测得前平面约20.8cm，有效外廓已更新为前22cm、后28cm、半宽20cm；前后坐标以当前雷达水平零偏移为参考，左右侧仍待测量。
+
+侧面接触测得一侧约20.1cm，按用户确认雷达左右居中，两侧半宽均更新为21cm；最终有效车身外廓50×42cm，额外余量2cm，另一侧为对称推定。
+
+
+### 自主探索建图
+
+“实时建图”页新增“自主探索建图”：先启动会话，等待地图与规划器就绪，再点击“启用运动”和“开始探索”。暂停/停止会解除运动权限，Cartographer仍运行，可检查地图并保存PGM/YAML与PBSTREAM；“结束探索建图会话”退出整组会话。继续前需重新启用运动。
+
+探索算法复用explore_lite固定Foxy兼容版本e40e857，原作者与许可证保留在车端m-explore-ros2目录。候选观察点先用Nav2验证路径，已执行目标保持稳定；失败观察点暂缓后重试，同一前沿可选择其他观察点。暂时无可达目标显示等待，连续10秒无前沿才完成；显式继续会重新评估旧失败点。当前目标、前沿数量和探索状态由实车回传；手动控制与保存不会和探索运动同时执行。工作台失联后探索暂停，恢复连接也不会自行续跑。
+
+2026-12-10 按用户要求恢复避障余量：额外底盘避障保持开启，车身余量2cm、释放余量5cm、提前减速15cm；全局/局部膨胀半径40cm、衰减系数8，雷达高度0.25m。导航与探索共用相同的2cm足迹余量。
+
+## 仓库中的统一入口
+
+本目录维护实际在用的电脑端SSH工作台，取代早期小车端8000端口控制台。Python服务和浏览器在操作电脑运行，小车只临时运行ROS适配器。Windows日常使用已部署的便携包；Linux电脑使用本目录install.sh准备独立环境后运行start-console。车端仓库保留源码用于同步维护，不在Foxy的Python3.8里运行电脑端FastAPI服务。
+
+真实几何来自小车collision.yaml，探索通过已有ROS服务和浏览器租约控制。更新源码不会自动启用运动。

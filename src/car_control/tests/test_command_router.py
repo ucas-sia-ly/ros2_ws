@@ -9,6 +9,8 @@ os.environ["ROS_LOCALHOST_ONLY"] = "1"
 import json, math, threading, time
 import rclpy
 from rclpy.node import Node
+from rclpy.parameter import Parameter
+from rcl_interfaces.srv import SetParameters
 from rclpy.executors import SingleThreadedExecutor
 from geometry_msgs.msg import TransformStamped, Twist
 from sensor_msgs.msg import LaserScan
@@ -42,10 +44,12 @@ n.create_subscription(Twist, "/car/base_cmd", lambda m: outputs.append(m), 10)
 arm = n.create_client(Trigger, "/car/arm_manual")
 serial_arm = n.create_client(Trigger, "/car/arm_serial")
 stop = n.create_client(Trigger, "/car/disarm")
+parameters = n.create_client(SetParameters, "/car_command_router/set_parameters")
 scene = "clear"
 command = (0.3, 0.3, 0.8)
 measured = (0.0, 0.0, 0.0)
 send_scan = True
+finite_scan = True
 send_odom = True
 send_lease = True
 fault = "none"
@@ -73,7 +77,7 @@ def feed():
             if scene == "rear" and math.cos(a) < -0.15:
                 value = 0.29 / -math.cos(a)
             ranges.append(float(value))
-        m.ranges = ranges
+        m.ranges = ranges if finite_scan else [math.inf] * len(ranges)
         s.publish(m)
     m = Odometry()
     m.header.stamp = stamp
@@ -104,6 +108,12 @@ def enable():
     assert r.success, r.message
 
 
+def set_collision(value):
+    request = SetParameters.Request()
+    request.parameters = [Parameter("collision_enabled", value=value).to_parameter_msg()]
+    return wait(n, parameters.call_async(request)).results[0]
+
+
 def stopped():
     return g.mode == "disarmed" and all(
         abs(v) < 1e-9
@@ -114,7 +124,22 @@ def stopped():
 try:
     time.sleep(1)
     check("startup_disarmed", stopped())
+    for topic in ("/car/manual_cmd", "/car/planner_cmd", "/car/serial_cmd", "/car/lease"):
+        endpoints = [info for info in g.get_subscriptions_info_by_topic(topic)
+                     if info.node_name == "car_command_router"]
+        check("latest_only_" + topic.rsplit("/", 1)[-1],
+              len(endpoints) == 1 and endpoints[0].qos_profile.depth == 1)
+    scan_endpoint = next(info for info in g.get_subscriptions_info_by_topic("/scan")
+                         if info.node_name == "car_command_router")
+    check("sensor_qos_preserved", scan_endpoint.qos_profile.depth == SENSOR.depth
+          and scan_endpoint.qos_profile.reliability == SENSOR.reliability)
+    check("parked_collision_change_allowed", set_collision(False).successful
+          and not g.get_parameter("collision_enabled").value)
+    check("parked_collision_restore_allowed", set_collision(True).successful
+          and g.get_parameter("collision_enabled").value)
     enable()
+    check("armed_collision_change_rejected", not set_collision(False).successful
+          and g.get_parameter("collision_enabled").value)
     time.sleep(1.2)
     nz = [m for m in outputs if m.linear.x > 0]
     check(
@@ -182,6 +207,20 @@ try:
     send_lease = False
     time.sleep(0.6)
     check("lease_expiry_disarms", stopped() and "lease expired" in g.reason)
+    send_lease = True
+    time.sleep(0.15)
+    enable()
+    finite_scan = False
+    time.sleep(0.2)
+    check("all_infinite_scan_disarms_manual", stopped()
+          and "insufficient scan points" in g.reason)
+    response = wait(n, arm.call_async(Trigger.Request()))
+    check("all_infinite_scan_cannot_arm_manual", not response.success
+          and "insufficient scan points" in response.message)
+    response = wait(n, serial_arm.call_async(Trigger.Request()))
+    check("all_infinite_scan_cannot_arm_serial", not response.success
+          and "insufficient scan points" in response.message)
+    finite_scan = True
     scene = "clear"
     input_mode = "serial"
     send_lease = False
