@@ -1,0 +1,14 @@
+# 唯一运动配置。线速度 m/s，角速度 rad/s，时间 s。
+max_x: 0.12
+max_y: 0.10
+max_linear: 0.12
+max_angular: 0.30
+teleop_linear: 0.10
+teleop_lateral: 0.08
+teleop_angular: 0.25
+key_timeout: 0.65
+pulse_max_duration: 30.0
+
+# 软件数据异常筛查，非实测硬件上限。倍率相对于上述指令上限。
+# 默认容忍正常反馈偏差；量级异常帧仍不会进入里程计。
+feedback_outlier_ratio: 10.0

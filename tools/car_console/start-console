@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+console_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+robot_root=${CAR_ROBOT_ROOT:-/home/epic/ros2_ws/src/car_control}
+if [[ ${1:-} == --demo ]]; then
+  shift
+  exec python3 "$console_root/console.py" --demo "$@"
+fi
+[[ -x "$robot_root/car" ]] || { echo "找不到小车 ROS 2 入口：$robot_root/car"; exit 1; }
+exec "$robot_root/car" exec python3 "$console_root/console.py" --robot-root "$robot_root" "$@"

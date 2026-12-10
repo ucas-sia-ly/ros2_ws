@@ -1,0 +1,18 @@
+# Official explore_lite parameters; the car adapter adds explicit start control.
+explore_node:
+  ros__parameters:
+    autostart: false
+    robot_base_frame: base_footprint
+    costmap_topic: /map
+    costmap_updates_topic: /map_updates
+    map_occupied_threshold: 65
+    goal_costmap_topic: /global_costmap/costmap
+    goal_costmap_updates_topic: /global_costmap/costmap_updates
+    goal_robot_base_frame: base_footprint
+    planner_frequency: 0.5
+    progress_timeout: 60.0
+    visualize: true
+    potential_scale: 3.0
+    gain_scale: 1.0
+    min_frontier_size: 0.3
+    use_sim_time: false

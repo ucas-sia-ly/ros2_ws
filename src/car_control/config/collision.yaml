@@ -1,0 +1,17 @@
+# 所有手动、主控串口和导航指令共用的平面激光避障配置。
+# 单位 m。2026-12-09 前/后接触平面距雷达约0.208/0.270m。
+# 当前laser水平偏移按0，采用front=0.22、rear=0.28的保守有效外廓。
+# 侧面接触测得约0.201m；用户确认雷达左右居中，两侧采用0.21m。
+# 另一侧按对称推定；雷达纵向偏移仍待实测，不代表完整机械外参标定。
+# Nav2从stop_margin读取额外足迹余量，与本控制门共用。
+footprint:
+  front: 0.22
+  rear: 0.28
+  half_width: 0.21
+stop_margin: 0.02
+release_margin: 0.05
+slow_margin: 0.15
+# 按恒定车体速度预测平移和旋转扫过的外廓；不是路径规划器。
+prediction_time: 0.8
+coverage_bin_deg: 5.0
+max_unknown_gap_deg: 15.0

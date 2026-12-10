@@ -1,0 +1,3 @@
+/usr/local/sbin/car-headless-xorg
+/etc/X11/car-headless/xorg-dummy.conf
+/etc/lightdm/lightdm.conf.d/90-car-headless.conf

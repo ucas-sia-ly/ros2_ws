@@ -1,0 +1,12 @@
+# 当前小车的唯一雷达配置；整车启动和独立雷达启动共用。
+/**:
+  ros__parameters:
+    channel_type: serial
+    serial_port: /dev/serial/by-id/usb-Silicon_Labs_CP2102_USB_to_UART_Bridge_Controller_0001-if00-port0
+    serial_baudrate: 115200
+    frame_id: laser
+    topic_name: scan
+    inverted: false
+    angle_compensate: true
+    # 过滤雷达周围20cm内的车体回波；被过滤的射线为NaN。
+    min_range: 0.20

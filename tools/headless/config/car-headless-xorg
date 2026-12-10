@@ -1,0 +1,25 @@
+#!/bin/sh
+# LightDM appends display/auth/seat arguments; exec keeps its Xorg signal protocol.
+set -eu
+mode=dummy
+reason='no DRM card or firmware framebuffer'
+for dev in /dev/dri/card* /dev/fb[0-9]*; do
+    if [ -c "$dev" ]; then
+        mode=native
+        reason="graphics device $dev exists"
+        break
+    fi
+done
+if [ -e /etc/X11/car-headless/force-dummy ]; then
+    mode=dummy
+    reason='administrator selected force-dummy'
+fi
+if [ "${1:-}" = --check ]; then
+    printf '%s: %s\n' "$mode" "$reason"
+    exit 0
+fi
+logger -t car-headless-xorg -- "$mode: $reason"
+if [ "$mode" = dummy ]; then
+    exec /usr/lib/xorg/Xorg -config /etc/X11/car-headless/xorg-dummy.conf "$@"
+fi
+exec /usr/lib/xorg/Xorg "$@"

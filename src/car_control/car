@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+set -e
+car_root=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
+car_workspace=$(cd -- "$car_root/../.." && pwd)
+if [[ ${CAR_CLEAN_ENV:-} != yes ]]; then
+  exec env -i HOME="$HOME" USER="$(id -un)" LOGNAME="$(id -un)" \
+    PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    LANG="${LANG:-C.UTF-8}" TERM="${TERM:-xterm-256color}" \
+    DISPLAY="${DISPLAY:-}" XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}" \
+    XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
+    PYTHONDONTWRITEBYTECODE=1 CAR_CLEAN_ENV=yes /bin/bash --noprofile --norc "$car_root/car" "$@"
+fi
+export CAR_ROOT="$car_root" ROS_DOMAIN_ID=19 RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+export CAR_LOG_DIR="$car_workspace/runtime/car/logs"
+export CYCLONEDDS_URI="file://$car_root/config/cyclonedds.xml"
+source /opt/ros/foxy/local_setup.bash
+# Optional official Cartographer binary packages, isolated from the OS install.
+car_cartographer_prefix="$car_workspace/runtime/dependencies/cartographer/opt/ros/foxy"
+if [[ -f "$car_cartographer_prefix/share/cartographer_ros/local_setup.bash" ]]; then
+  source "$car_cartographer_prefix/share/cartographer_ros_msgs/local_setup.bash"
+  source "$car_cartographer_prefix/share/cartographer_ros/local_setup.bash"
+fi
+if [[ ${1:-} != build && -f "$car_workspace/install/local_setup.bash" ]]; then
+  source "$car_workspace/install/local_setup.bash"
+fi
+mkdir -p "$CAR_LOG_DIR"
+cd "$car_workspace"
+command=${1:-help};shift || true
+case "$command" in
+  limits) exec python3 -c 'import json;from car_control.motion import load_settings;print(json.dumps(load_settings(),ensure_ascii=False,indent=2))' ;;
+  enable) exec ros2 param set /car_base motion_enabled true ;;
+  disable)
+    ros2 run car_control diagnostics stop || true
+    exec ros2 param set /car_base motion_enabled false ;;
+  build) cd "$car_workspace"; colcon build --packages-select car_control rplidar_ros explore_lite --base-paths "$car_workspace/src" --symlink-install --parallel-workers 2 --cmake-args -DCMAKE_BUILD_TYPE=Release ;;
+  test) exec bash "$car_root/scripts/test_offline.sh" "$@" ;;
+  shell) echo 'ROS 2 Foxy, ROS_DOMAIN_ID=19; exit 返回原终端';exec bash --noprofile --norc -i ;;
+  exec) exec "$@" ;;
+  hardware)
+    car_base_port=$(python3 -c 'from car_control.common import BASE_SERIAL_PORT;print(BASE_SERIAL_PORT)')
+    for car_hardware_arg in "$@"; do
+      case "$car_hardware_arg" in port:=*) car_base_port=${car_hardware_arg#port:=} ;; esac
+    done
+    if [[ ! -e "$car_base_port" ]]; then
+      echo "底盘串口不存在：$car_base_port" >&2
+      echo '请检查底盘 USB 连接；用 ls -l /dev/serial/by-id/ 查看设备，或用 port:=稳定设备路径 指定底盘。' >&2
+      exit 1
+    fi
+    if [[ ! -r "$car_base_port" || ! -w "$car_base_port" ]]; then
+      echo "当前用户无权读写底盘串口：$car_base_port；请检查 dialout 组权限。" >&2
+      exit 1
+    fi
+    if fuser "$car_base_port" 2>/dev/null; then echo '底盘串口正被占用，请先停止原来的硬件驱动';exit 1;fi
+    exec ros2 launch car_control hardware.launch.py "$@" ;;
+  map)
+    exec 9>/tmp/car_map_owner.lock
+    flock -n 9 || { echo '建图或导航已经运行，请先退出另一个';exit 1; }
+    exec ros2 launch car_control mapping.launch.py "$@" ;;
+  explore)
+    exec 9>/tmp/car_map_owner.lock
+    flock -n 9 || { echo '建图、探索或导航已经运行，请先退出另一个';exit 1; }
+    exec ros2 launch car_control exploration.launch.py "$@" ;;
+  nav)
+    exec 9>/tmp/car_map_owner.lock
+    flock -n 9 || { echo '建图或导航已经运行，请先退出另一个';exit 1; }
+    map=${1:-room01};[[ $# -gt 0 ]] && shift
+    [[ "$map" == /* ]] || map="$car_root/maps/${map%.yaml}.yaml"
+    [[ -f "$map" ]] || { echo "地图不存在: $map";exit 1; }
+    exec ros2 launch car_control navigation.launch.py map:="$map" "$@" ;;
+  serial)
+    [[ $# -gt 0 ]] || { echo '用法：car serial /dev/car_master [ROS 参数]'; exit 1; }
+    car_master_port=$1; shift
+    exec ros2 run car_control serial_bridge --ros-args -p port:="$car_master_port" "$@" ;;
+  arm-serial) exec ros2 service call /car/arm_serial std_srvs/srv/Trigger '{}' ;;
+  save-state) exec ros2 run car_control map_state "$@" ;;
+  save)
+    map=${1:-room_ros2_$(date +%Y%m%d_%H%M%S)}
+    [[ "$map" =~ ^[A-Za-z0-9_-]+$ ]] || { echo '地图名请用英文字母、数字、下划线或短横线';exit 1; }
+    [[ ! -e "$car_root/maps/$map.yaml" ]] || { echo '该地图已存在，请换一个名称';exit 1; }
+    exec ros2 run nav2_map_server map_saver_cli -f "$car_root/maps/$map" --ros-args -p save_map_timeout:=10000 -p map_subscribe_transient_local:=true ;;
+  rviz)
+    car_rviz_frame=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --software) export LIBGL_ALWAYS_SOFTWARE=1; shift ;;
+        --frame)
+          [[ $# -ge 2 && -n "$2" ]] || { echo '--frame 后需要坐标系，例如 odom 或 map' >&2; exit 1; }
+          car_rviz_frame=$2; shift 2 ;;
+        *) echo "未知 RViz 选项：$1；支持 --software 和 --frame 坐标系" >&2; exit 1 ;;
+      esac
+    done
+    if [[ -z "$car_rviz_frame" ]]; then
+      car_rviz_frame=$(ros2 run car_control diagnostics rviz-frame)
+    fi
+    echo "RViz Fixed Frame=$car_rviz_frame（仅硬件观察用 odom，建图/导航用 map）"
+    exec rviz2 -d "$car_root/config/car.rviz" -f "$car_rviz_frame" ;;
+  status|snapshot|pose|stop|mapping-status) exec ros2 run car_control diagnostics "$command" "$@" ;;
+  goto) exec ros2 run car_control navigator "$@" ;;
+  follow-goals) exec ros2 run car_control navigator --listen "$@" ;;
+  teleop) exec ros2 run car_control teleop "$@" ;;
+  pulse) exec ros2 run car_control pulse "$@" ;;
+  record) exec ros2 bag record -o "$CAR_LOG_DIR/bag_$(date +%Y%m%d_%H%M%S)" /scan /odom /tf /tf_static /map /amcl_pose /car/base_cmd /car/planner_cmd /car/control_status /car/feedback /car/base_status /car/mapping_scan /car/mapping_status ;;
+  *) echo 'car: test [--mapping|--lidar-only|--nav2|--all] | serial PORT | arm-serial | save-state PATH | mapping-status | limits | enable | disable | build | shell | hardware | map | explore | save NAME | nav MAP | rviz | status | snapshot | pose X Y YAW | goto [--execute] | follow-goals [--execute] | teleop --execute | pulse --execute | record | stop' ;;
+esac

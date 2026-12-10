@@ -1,0 +1,7 @@
+/build/
+/install/
+/log/
+/runtime/
+/recordings/
+__pycache__/
+*.py[cod]
